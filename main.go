@@ -119,14 +119,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 			}
 		}
 		statuses := gh.fetchAll(ctx, repos)
-		if *branch == "" && *config == defaultConfigPath() {
-			writeBadgeCache(statuses)
-		}
+		writeBadgeCache(badgeName("ci", "", *config, *branch), statuses)
 		_, err := io.WriteString(stdout, renderList(statuses, width))
 		return err
 	}
 	m := newModel(gh, repos, refreshEvery)
-	m.updatesBadge = *branch == "" && *config == defaultConfigPath()
+	m.badge = badgeName("ci", "", *config, *branch)
 	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
 	return err
 }
@@ -141,11 +139,7 @@ type badgeJob struct {
 // run prints the cached badge, starting a background refresh when it is
 // stale; with refresh, it is that background refresh.
 func (b badgeJob) run(ctx context.Context, stdout io.Writer, ttl time.Duration, refresh bool) error {
-	name := b.kind
-	if b.since != "" {
-		name += "-" + b.since
-	}
-	cache, err := newBadgeCache(name, ttl)
+	cache, err := newBadgeCache(badgeName(b.kind, b.since, b.config, b.branch), ttl)
 	if err != nil {
 		return err
 	}
@@ -193,10 +187,10 @@ func (b badgeJob) fetch(ctx context.Context) string {
 	return "#[fg=" + hexMuted + "]" + label + " #[fg=" + hexRed + "]⚠ setup#[fg=default]"
 }
 
-// writeBadgeCache refreshes the badge from statuses fetched for other
-// reasons, so the status bar catches up with what the user just saw.
-func writeBadgeCache(statuses []RepoStatus) {
-	if cache, err := newBadgeCache("ci", 0); err == nil {
+// writeBadgeCache refreshes the named CI badge from statuses fetched for
+// other reasons, so the status bar catches up with what the user just saw.
+func writeBadgeCache(name string, statuses []RepoStatus) {
+	if cache, err := newBadgeCache(name, 0); err == nil {
 		cache.write(renderBadge(statuses))
 	}
 }

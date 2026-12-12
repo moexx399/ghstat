@@ -40,14 +40,14 @@ type model struct {
 	gh    *github
 	repos []Repo
 	every time.Duration
-	// updatesBadge refreshes the tmux badge cache with each fetch; only for
-	// the default repos file and branches, which the badge shows.
-	updatesBadge bool
-	statuses     []RepoStatus
-	at           time.Time
-	loading      bool
-	spin         spinner.Model
-	err          error
+	// badge names the CI badge cache for these repos and branch, refreshed
+	// with each fetch so the status bar matches what the TUI shows.
+	badge    string
+	statuses []RepoStatus
+	at       time.Time
+	loading  bool
+	spin     spinner.Model
+	err      error
 
 	focus       pane
 	cursor      int // index into visible()
@@ -107,8 +107,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case statusesMsg:
 		m.loading, m.statuses, m.at = false, msg.statuses, msg.at
-		if m.updatesBadge {
-			writeBadgeCache(msg.statuses)
+		if m.badge != "" {
+			writeBadgeCache(m.badge, msg.statuses)
 		}
 		m.cursor = min(m.cursor, max(0, len(m.visible())-1))
 		m.clampChecks()

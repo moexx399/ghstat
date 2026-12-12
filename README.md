@@ -137,4 +137,7 @@ tick (one refresh at a time per badge).
   counts only PRs updated within that time, leaving out stale ones. Each
   `--since` value has its own cache, so several can sit side by side.
 
+Each `--config` file and `--branch` also gets its own cache, so badges for
+different repo lists (say, work and personal) can sit side by side too.
+
 Either shows `⚠ setup` when there is no repos file or token.

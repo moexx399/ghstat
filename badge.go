@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +20,28 @@ type badgeCache struct {
 // refreshTimeout bounds how long a refresh may hold the lock before another
 // may start, in case one is killed mid-way.
 const refreshTimeout = 2 * time.Minute
+
+// badgeName names the cache of a badge of kind, e.g. "ci" or "prs-7d". Badges
+// for another repos file or a --branch get a hash of those too, so they do not
+// overwrite each other's cache; the default file and branches keep the plain
+// name.
+func badgeName(kind, since, config, branch string) string {
+	name := kind
+	if since != "" {
+		name += "-" + since
+	}
+	abs := func(p string) string {
+		if a, err := filepath.Abs(p); err == nil {
+			return a
+		}
+		return p
+	}
+	if branch != "" || abs(config) != abs(defaultConfigPath()) {
+		sum := sha256.Sum256([]byte(abs(config) + "\x00" + branch))
+		name += "-" + hex.EncodeToString(sum[:4])
+	}
+	return name
+}
 
 // newBadgeCache is the cache for one badge; name tells badges (and their
 // settings) apart, e.g. "ci" or "prs-7d".
