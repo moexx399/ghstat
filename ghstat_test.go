@@ -24,6 +24,7 @@ var lookups atomic.Int32 // per-workflow run lookups served by fakeGitHub
 var (
 	restHeads  atomic.Int32
 	rollupDown atomic.Bool
+	reruns     = make(chan string, 10) // re-run requests served by fakeGitHub
 )
 
 func fakeGitHub(t *testing.T) *httptest.Server {
@@ -56,8 +57,8 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 		}
 		// Newest first. build ran twice, and was renamed in between.
 		reply(w, map[string]any{"workflow_runs": []map[string]any{
-			{"workflow_id": 1, "name": "build", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/acme/api/actions/runs/2", "updated_at": ts(3)},
-			{"workflow_id": 2, "name": "lint", "status": "in_progress", "conclusion": nil, "html_url": "u", "updated_at": ts(1)},
+			{"id": 2, "workflow_id": 1, "name": "build", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/acme/api/actions/runs/2", "updated_at": ts(3)},
+			{"id": 3, "workflow_id": 2, "name": "lint", "status": "in_progress", "conclusion": nil, "html_url": "u", "updated_at": ts(1)},
 			{"workflow_id": 4, "name": "old-deploy", "status": "completed", "conclusion": "failure", "html_url": "stale", "updated_at": ts(30)},
 			{"workflow_id": 6, "name": "paused", "status": "completed", "conclusion": "failure", "html_url": "stale", "updated_at": ts(40)},
 			{"workflow_id": 1, "name": "build-old-name", "status": "completed", "conclusion": "success", "html_url": "old", "updated_at": ts(60)},
@@ -70,7 +71,7 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 		var runs []map[string]any
 		switch r.PathValue("id") {
 		case "3":
-			runs = []map[string]any{{"workflow_id": 3, "name": "nightly", "status": "completed", "conclusion": "success", "html_url": "n", "updated_at": ts(20000)}}
+			runs = []map[string]any{{"id": 1, "workflow_id": 3, "name": "nightly", "status": "completed", "conclusion": "success", "html_url": "n", "updated_at": ts(20000)}}
 		case "5":
 		default:
 			t.Errorf("unexpected lookup of workflow %s", r.PathValue("id"))
@@ -91,7 +92,7 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 			return
 		}
 		reply(w, map[string]any{"check_runs": []map[string]any{
-			{"name": "test", "status": "completed", "conclusion": "success", "html_url": "new-test", "started_at": ts(10), "completed_at": ts(5)},
+			{"name": "test", "status": "completed", "conclusion": "success", "html_url": "new-test", "details_url": "https://github.com/acme/api/actions/runs/77/job/88", "started_at": ts(10), "completed_at": ts(5)},
 		}})
 	})
 	mux.HandleFunc("GET /repos/acme/api/commits/0123456789abcdef/status", func(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +100,11 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 		reply(w, map[string]any{"statuses": []map[string]any{
 			{"context": "sonar", "state": "pending", "target_url": "https://sonar", "updated_at": ts(2)},
 		}})
+	})
+	// Re-runs: record what was asked for.
+	mux.HandleFunc("POST /repos/acme/api/actions/{kind}/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		reruns <- r.PathValue("kind") + "/" + r.PathValue("id") + "/" + r.PathValue("action")
+		w.WriteHeader(http.StatusCreated)
 	})
 	mux.HandleFunc("GET /repos/acme/gone", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
@@ -122,7 +128,7 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 				"pageInfo": map[string]any{"hasNextPage": false},
 				"nodes": []map[string]any{
 					{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "url": "old-test", "startedAt": ts(30), "completedAt": ts(25)},
-					{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS", "url": "new-test", "startedAt": ts(10), "completedAt": ts(5)},
+					{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS", "url": "new-test", "detailsUrl": "https://github.com/acme/api/actions/runs/77/job/88", "startedAt": ts(10), "completedAt": ts(5)},
 					{"__typename": "StatusContext", "context": "sonar", "state": "PENDING", "targetUrl": "https://sonar", "createdAt": ts(2)},
 					{"__typename": "StatusContext", "context": "pr-only", "state": "EXPECTED"},
 				},

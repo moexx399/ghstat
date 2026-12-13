@@ -55,7 +55,7 @@ func (g *github) commitHeads(ctx context.Context, repos []Repo) ([]commitHead, e
       pageInfo { hasNextPage }
       nodes {
         __typename
-        ... on CheckRun { name status conclusion url startedAt completedAt }
+        ... on CheckRun { name status conclusion url detailsUrl startedAt completedAt }
         ... on StatusContext { context state targetUrl createdAt }
       }
     }
@@ -141,8 +141,8 @@ func (g *github) commitHeads(ctx context.Context, repos []Repo) ([]commitHead, e
 type rollupContext struct {
 	Typename string `json:"__typename"`
 	// CheckRun
-	Name, Status, Conclusion, URL string
-	StartedAt, CompletedAt        *time.Time
+	Name, Status, Conclusion, URL, DetailsURL string
+	StartedAt, CompletedAt                    *time.Time
 	// StatusContext
 	Context, State, TargetURL string
 	CreatedAt                 time.Time
@@ -157,7 +157,7 @@ func latestContexts(nodes []rollupContext) []Check {
 		var c Check
 		switch n.Typename {
 		case "CheckRun":
-			c = Check{Name: n.Name, Source: SourceCommit, Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion), URL: n.URL}
+			c = Check{Name: n.Name, Source: SourceCommit, Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion), URL: n.URL}.withJob(n.DetailsURL)
 			if t := cmpOr(n.CompletedAt, n.StartedAt); t != nil {
 				c.Updated = *t
 			}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +22,22 @@ type Check struct {
 	URL                string
 	Updated            time.Time
 	started            time.Time // picks the latest check run of a name
+
+	// GitHub Actions only: the workflow run, and for a check run its job
+	// (an Actions job is a check run with the same ID). Zero otherwise.
+	RunID, JobID int64
+}
+
+// actionsJob matches the details URL of a check run made by GitHub Actions.
+var actionsJob = regexp.MustCompile(`/actions/runs/(\d+)/job/(\d+)`)
+
+// withJob sets RunID and JobID from an Actions check run's details URL.
+func (c Check) withJob(detailsURL string) Check {
+	if m := actionsJob.FindStringSubmatch(detailsURL); m != nil {
+		c.RunID, _ = strconv.ParseInt(m[1], 10, 64)
+		c.JobID, _ = strconv.ParseInt(m[2], 10, 64)
+	}
+	return c
 }
 
 // RepoStatus is everything fetched for one configured repo.

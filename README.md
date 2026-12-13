@@ -127,6 +127,7 @@ repo; the PR badge counts open PRs into any branch).
 | `↑`/`↓`, `j`/`k` | move |
 | `tab`/`enter`, `shift+tab`/`esc` | into / out of a repo's checks |
 | `o` | open the selected check, or the repo's Actions page, in the browser |
+| `R` | re-run: the selected Actions job, the failed jobs of the selected workflow run, or on a repo every failed run (asks first) |
 | `f` | only repos with failing, running or unreachable checks |
 | `r` | refresh (also automatic every `--refresh`) |
 | `q` | quit |
