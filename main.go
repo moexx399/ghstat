@@ -21,7 +21,10 @@ var version = "dev"
 
 func main() {
 	err := run(os.Args[1:], os.Stdout, os.Stderr)
+	var code exitCode
 	switch {
+	case errors.As(err, &code):
+		os.Exit(int(code))
 	case errors.Is(err, flag.ErrHelp):
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "ghstat:", err)
@@ -31,7 +34,7 @@ func main() {
 
 const usage = `Usage:
   ghstat [flags]              interactive TUI (prints the list when not on a terminal)
-  ghstat list [flags]         print every repo's checks once
+  ghstat list [flags]         print every repo's checks once (--json for scripts)
   ghstat badge [ci] [flags]   cached tmux status-bar badge of check results
   ghstat badge prs [flags]    cached tmux status-bar badge of open PRs (--since 7d)
   ghstat wrapped [flags]      your year on GitHub: commits, PRs, reviews, security fixes
@@ -40,6 +43,9 @@ const usage = `Usage:
 Repos come from a file with one owner/repo[:branch] per line (default branch
 when omitted). The GitHub token is $GH_TOKEN, $GITHUB_TOKEN, or 'gh auth token';
 set $GH_HOST for GitHub Enterprise Server.
+
+With --exit-status, list exits 1 if a check failed or a repo could not be
+read, 8 if checks are still running, and 0 when everything passed.
 
 Flags:
 `
@@ -69,9 +75,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	config := fs.String("config", defaultConfigPath(), "repos file")
 	branch := fs.String("branch", "", "check this branch in every repo")
 	var refreshEvery, ttl time.Duration
-	var refresh bool
+	var refresh, asJSON, exitStatus bool
 	var since string
 	switch cmd {
+	case "list":
+		fs.BoolVar(&asJSON, "json", false, "print the checks as JSON")
+		fs.BoolVar(&exitStatus, "exit-status", false, "exit 1 if a check failed or a repo could not be read, 8 if checks are still running")
 	case "tui":
 		fs.DurationVar(&refreshEvery, "refresh", time.Minute, "auto-refresh interval (0 to disable)")
 	case "badge":
@@ -120,7 +129,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		statuses := gh.fetchAll(ctx, repos)
 		writeBadgeCache(badgeName("ci", "", *config, *branch), statuses)
-		_, err := io.WriteString(stdout, renderList(statuses, width))
+		if asJSON {
+			err = writeListJSON(stdout, statuses, gh.base)
+		} else {
+			_, err = io.WriteString(stdout, renderList(statuses, width))
+		}
+		if err == nil && exitStatus {
+			err = statusExit(statuses)
+		}
 		return err
 	}
 	m := newModel(gh, repos, refreshEvery)
