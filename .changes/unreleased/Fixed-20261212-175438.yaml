@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'Auto-refresh no longer uses up GitHub''s API rate limit: unchanged responses are revalidated with ETags (free), and a rate limit is reported with its reset time and waited out instead of retried'
-time: 2026-12-12T17:54:38.792367657-06:00
