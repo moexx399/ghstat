@@ -196,12 +196,16 @@ Either shows `⚠ setup` when there is no repos file or token.
 
 ## API usage
 
-Each refresh makes about six REST requests per repo (default branch, latest
-commit, workflows, runs, check runs and combined status). The first refresh
-also makes one per active workflow that has no run among the branch's 100
-most recent; those results are remembered for the rest of the session. Repeat requests
-send `If-None-Match`, so in the TUI anything unchanged since the last refresh
-costs nothing against the 5,000 requests an hour GitHub allows. If GitHub
+Each refresh makes one GraphQL request for every repo's branch head and the
+check runs and commit statuses GitHub rolls up for it (what GitHub shows as
+the commit's checks), plus two REST requests per repo for its workflows and
+recent runs. The first refresh also makes one per active workflow that has no
+run among the branch's 100 most recent; those results are remembered for the
+rest of the session. REST requests send `If-None-Match`, so in the TUI
+anything unchanged since the last refresh costs nothing against the 5,000
+requests an hour GitHub allows. If the GraphQL request fails (an older GitHub
+Enterprise Server, say), ghstat falls back to reading heads and checks over
+REST. If GitHub
 does rate-limit ghstat, repos show `retry after HH:MM:SS` and automatic
 refreshes pause until then. The PR badge is a single GraphQL query.
 

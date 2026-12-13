@@ -214,23 +214,63 @@ func (g *github) get(ctx context.Context, path string, v any) (string, error) {
 	return next, nil
 }
 
-// fetchAll fetches every repo's status concurrently, in config order.
+// fetchAll fetches every repo's status concurrently, in config order. Branch
+// heads and their check runs and statuses come from one GraphQL request for
+// all repos; if that fails, each repo is read over REST alone.
 func (g *github) fetchAll(ctx context.Context, repos []Repo) []RepoStatus {
+	heads, err := g.commitHeads(ctx, repos)
+	if err != nil {
+		heads = nil
+	}
 	out := make([]RepoStatus, len(repos))
 	var wg sync.WaitGroup
 	for i, r := range repos {
-		wg.Go(func() { out[i] = g.fetchRepo(ctx, r) })
+		var head *commitHead
+		if heads != nil {
+			head = &heads[i]
+		}
+		wg.Go(func() { out[i] = g.fetchRepoAt(ctx, r, head) })
 	}
 	wg.Wait()
 	return out
 }
 
-// fetchRepo reads the latest run of each workflow on the branch, and the
-// check runs and commit statuses on the branch's latest commit. Sources that
-// fail are recorded in Errors; the rest are still shown.
+// fetchRepo reads a repo's status over REST alone.
 func (g *github) fetchRepo(ctx context.Context, r Repo) RepoStatus {
+	return g.fetchRepoAt(ctx, r, nil)
+}
+
+// fetchRepoAt reads the latest run of each workflow on the branch, and the
+// check runs and commit statuses on the branch's latest commit, taking the
+// head and its checks from head when it is given. Sources that fail are
+// recorded in Errors; the rest are still shown.
+func (g *github) fetchRepoAt(ctx context.Context, r Repo, head *commitHead) RepoStatus {
 	s := RepoStatus{Repo: r, Branch: r.Branch}
 	repoPath := "/repos/" + r.Name
+	if head != nil {
+		if head.err != "" {
+			s.Errors = append(s.Errors, head.err)
+			return s
+		}
+		s.Branch, s.DefaultBranch, s.SHA = head.branch, head.isDefault, head.sha
+		checks, err := g.actionRuns(ctx, repoPath, s.Branch)
+		s.Checks = append(checks, head.checks...)
+		if err != nil {
+			s.Errors = append(s.Errors, err.Error())
+		}
+		if !head.complete { // more than a page of contexts: read them over REST
+			s.Checks = checks
+			for _, read := range []func(context.Context, string, string) ([]Check, error){g.checkRuns, g.commitStatuses} {
+				cs, err := read(ctx, repoPath, s.SHA)
+				s.Checks = append(s.Checks, cs...)
+				if err != nil {
+					s.Errors = append(s.Errors, err.Error())
+				}
+			}
+		}
+		sortChecks(s.Checks)
+		return s
+	}
 	if s.Branch == "" {
 		var info struct {
 			DefaultBranch string `json:"default_branch"`

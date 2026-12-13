@@ -19,6 +19,13 @@ import (
 // check runs and an external status) and acme/gone (404).
 var lookups atomic.Int32 // per-workflow run lookups served by fakeGitHub
 
+// restHeads counts REST reads of a branch head, its check runs or statuses,
+// which the GraphQL rollup replaces; rollupDown makes that rollup fail.
+var (
+	restHeads  atomic.Int32
+	rollupDown atomic.Bool
+)
+
 func fakeGitHub(t *testing.T) *httptest.Server {
 	t.Helper()
 	ts := func(min int) string {
@@ -71,9 +78,11 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 		reply(w, map[string]any{"workflow_runs": runs})
 	})
 	mux.HandleFunc("GET /repos/acme/api/commits/trunk", func(w http.ResponseWriter, r *http.Request) {
+		restHeads.Add(1)
 		reply(w, map[string]any{"sha": "0123456789abcdef"})
 	})
 	mux.HandleFunc("GET /repos/acme/api/commits/0123456789abcdef/check-runs", func(w http.ResponseWriter, r *http.Request) {
+		restHeads.Add(1)
 		if r.URL.Query().Get("page") == "" {
 			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?per_page=100&page=2>; rel="next", <x>; rel="last"`, r.Host, r.URL.Path))
 			reply(w, map[string]any{"check_runs": []map[string]any{
@@ -86,6 +95,7 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 		}})
 	})
 	mux.HandleFunc("GET /repos/acme/api/commits/0123456789abcdef/status", func(w http.ResponseWriter, r *http.Request) {
+		restHeads.Add(1)
 		reply(w, map[string]any{"statuses": []map[string]any{
 			{"context": "sonar", "state": "pending", "target_url": "https://sonar", "updated_at": ts(2)},
 		}})
@@ -102,6 +112,48 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 		}
 		json.NewDecoder(r.Body).Decode(&req)
 		data, errs := map[string]any{}, []map[string]any{}
+		if strings.Contains(req.Query, "statusCheckRollup") {
+			if rollupDown.Load() || r.Header.Get("Authorization") != "Bearer test-token" {
+				http.Error(w, `{"message":"Bad gateway"}`, http.StatusBadGateway)
+				return
+			}
+			// The same head and checks the REST endpoints above serve.
+			commit := map[string]any{"oid": "0123456789abcdef", "statusCheckRollup": map[string]any{"contexts": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": false},
+				"nodes": []map[string]any{
+					{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "url": "old-test", "startedAt": ts(30), "completedAt": ts(25)},
+					{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS", "url": "new-test", "startedAt": ts(10), "completedAt": ts(5)},
+					{"__typename": "StatusContext", "context": "sonar", "state": "PENDING", "targetUrl": "https://sonar", "createdAt": ts(2)},
+					{"__typename": "StatusContext", "context": "pr-only", "state": "EXPECTED"},
+				},
+			}}}
+			for k, v := range req.Variables {
+				if !strings.HasPrefix(k, "o") {
+					continue
+				}
+				i := k[1:]
+				alias, name := "r"+i, v+"/"+req.Variables["n"+i]
+				if !strings.Contains(req.Query, alias+": repository(owner: $o"+i+", name: $n"+i+")") {
+					t.Errorf("query %q lacks %s", req.Query, alias)
+				}
+				switch branch, hasBranch := req.Variables["b"+i]; {
+				case name != "acme/api":
+					data[alias] = nil
+					errs = append(errs, map[string]any{"path": []string{alias}, "message": "Could not resolve to a Repository with the name '" + name + "'."})
+				case !hasBranch:
+					data[alias] = map[string]any{"defaultBranchRef": map[string]any{"name": "trunk", "target": commit}}
+				case branch == "refs/heads/partial":
+					data[alias] = map[string]any{"ref": map[string]any{"name": "partial", "target": map[string]any{"oid": "0123456789abcdef", "statusCheckRollup": nil}}}
+					errs = append(errs, map[string]any{"path": []string{alias, "ref", "target", "statusCheckRollup"}, "message": "Resource not accessible by personal access token"})
+				case branch == "refs/heads/trunk":
+					data[alias] = map[string]any{"ref": map[string]any{"name": "trunk", "target": commit}}
+				default:
+					data[alias] = map[string]any{"ref": nil}
+				}
+			}
+			reply(w, map[string]any{"data": data, "errors": errs})
+			return
+		}
 		for k, q := range req.Variables {
 			alias := "r" + strings.TrimPrefix(k, "q")
 			if !strings.Contains(req.Query, alias+": search(query: $"+k+", type: ISSUE)") {
@@ -177,9 +229,71 @@ func TestBadgeArgs(t *testing.T) {
 }
 
 func TestFetchAll(t *testing.T) {
+	// The same results whether heads and checks come from the GraphQL
+	// rollup or, when it fails, over REST.
+	for _, down := range []bool{false, true} {
+		t.Run(map[bool]string{false: "rollup", true: "REST"}[down], func(t *testing.T) {
+			rollupDown.Store(down)
+			defer rollupDown.Store(false)
+			testFetchAll(t)
+		})
+	}
+}
+
+func TestRollupBranches(t *testing.T) {
 	srv := fakeGitHub(t)
 	gh := &github{base: srv.URL, token: "test-token", http: srv.Client()}
+	heads, err := gh.commitHeads(context.Background(), []Repo{{Name: "acme/api", Branch: "trunk"}, {Name: "acme/api", Branch: "nope"}, {Name: "acme/gone"}, {Name: "acme/api", Branch: "partial"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := heads[0]; h.branch != "trunk" || h.isDefault || h.sha != "0123456789abcdef" || !h.complete || len(h.checks) != 2 || h.err != "" {
+		t.Fatalf("named branch: %+v", h)
+	}
+	if h := heads[1]; !strings.Contains(h.err, `no branch "nope"`) {
+		t.Fatalf("missing branch: %+v", h)
+	}
+	if h := heads[2]; !strings.Contains(h.err, "Could not resolve") {
+		t.Fatalf("missing repo: %+v", h)
+	}
+	// Checks the token can't read through GraphQL are left to REST.
+	if h := heads[3]; h.err != "" || h.complete || h.sha == "" {
+		t.Fatalf("partial error: %+v", h)
+	}
+}
+
+func TestLatestContexts(t *testing.T) {
+	at := func(m int) *time.Time { t := time.Date(2026, 1, 1, 0, m, 0, 0, time.UTC); return &t }
+	got := latestContexts([]rollupContext{
+		{Typename: "CheckRun", Name: "build", Status: "IN_PROGRESS", StartedAt: at(5)},
+		{Typename: "CheckRun", Name: "build", Status: "COMPLETED", Conclusion: "TIMED_OUT", StartedAt: at(1), CompletedAt: at(3)},
+		{Typename: "CheckRun", Name: "lint", Status: "COMPLETED", Conclusion: "STARTUP_FAILURE", StartedAt: at(1), CompletedAt: at(2)},
+		{Typename: "StatusContext", Context: "ci/azure", State: "ERROR", CreatedAt: *at(4)},
+		{Typename: "StatusContext", Context: "required", State: "EXPECTED"},
+	})
+	sortChecks(got)
+	var states []string
+	for _, c := range got {
+		states = append(states, fmt.Sprintf("%s:%s/%s:%v", c.Name, c.Status, c.Conclusion, c.State()))
+	}
+	want := []string{
+		fmt.Sprintf("build:in_progress/:%v", stateRunning), // the latest started wins
+		fmt.Sprintf("ci/azure:error/error:%v", stateFailed),
+		fmt.Sprintf("lint:completed/startup_failure:%v", stateFailed),
+	} // expected (never reported) statuses are left out, as over REST
+	if strings.Join(states, " ") != strings.Join(want, " ") {
+		t.Fatalf("got  %v\nwant %v", states, want)
+	}
+}
+
+func testFetchAll(t *testing.T) {
+	srv := fakeGitHub(t)
+	gh := &github{base: srv.URL, token: "test-token", http: srv.Client()}
+	readBefore := restHeads.Load()
 	got := gh.fetchAll(context.Background(), []Repo{{Name: "acme/api"}, {Name: "acme/gone"}})
+	if read, down := restHeads.Load()-readBefore, rollupDown.Load(); down != (read > 0) {
+		t.Fatalf("rollup down %v, but %d REST reads of heads and checks", down, read)
+	}
 
 	api := got[0]
 	if api.Branch != "trunk" || !api.DefaultBranch || api.SHA != "0123456789abcdef" || len(api.Errors) != 0 {
@@ -207,7 +321,7 @@ func TestFetchAll(t *testing.T) {
 	if again := gh.fetchRepo(context.Background(), Repo{Name: "acme/api"}); len(again.Checks) != len(api.Checks) || lookups.Load() != before {
 		t.Fatalf("refetch: %d checks, %d new lookups", len(again.Checks), lookups.Load()-before)
 	}
-	if got[1].Label() != "gone" || len(got[1].Checks) != 0 || !strings.Contains(got[1].Errors[0], "404") {
+	if got[1].Label() != "gone" || len(got[1].Checks) != 0 || !strings.Contains(got[1].Errors[0], map[bool]string{false: "Could not resolve", true: "404"}[rollupDown.Load()]) {
 		t.Fatalf("gone: %+v", got[1])
 	}
 
