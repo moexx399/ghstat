@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,8 +36,8 @@ func main() {
 const usage = `Usage:
   ghstat [flags]              interactive TUI (prints the list when not on a terminal)
   ghstat list [flags]         print every repo's checks once (--json for scripts)
-  ghstat badge [ci] [flags]   cached tmux status-bar badge of check results
-  ghstat badge prs [flags]    cached tmux status-bar badge of open PRs (--since 7d)
+  ghstat badge [ci] [flags]   cached status-bar badge of check results
+  ghstat badge prs [flags]    cached status-bar badge of open PRs (--since 7d)
   ghstat wrapped [flags]      your year on GitHub: commits, PRs, reviews, security fixes
   ghstat version
 
@@ -76,7 +77,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	branch := fs.String("branch", "", "check this branch in every repo")
 	var refreshEvery, ttl time.Duration
 	var refresh, asJSON, exitStatus bool
-	var since string
+	var since, format string
 	switch cmd {
 	case "list":
 		fs.BoolVar(&asJSON, "json", false, "print the checks as JSON")
@@ -86,6 +87,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "badge":
 		fs.DurationVar(&ttl, "ttl", 5*time.Minute, "how long a cached badge is fresh")
 		fs.BoolVar(&refresh, "refresh", false, "fetch and rewrite the cached badge (run in the background by badge)")
+		fs.StringVar(&format, "format", "tmux", "output format: "+strings.Join(badgeFormats, ", "))
 		if kind == "prs" {
 			fs.StringVar(&since, "since", "", "only count PRs updated within this long, e.g. 36h, 7d or 2w")
 		}
@@ -107,8 +109,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if !slices.Contains(badgeFormats, format) {
+			return fmt.Errorf("invalid --format %q: want one of %s", format, strings.Join(badgeFormats, ", "))
+		}
 		b := badgeJob{kind: kind, config: *config, branch: *branch, since: since, lookback: lookback}
-		return b.run(ctx, stdout, ttl, refresh)
+		return b.run(ctx, stdout, ttl, refresh, format)
 	}
 
 	repos, err := loadRepos(*config, *branch)
@@ -154,7 +159,7 @@ type badgeJob struct {
 
 // run prints the cached badge, starting a background refresh when it is
 // stale; with refresh, it is that background refresh.
-func (b badgeJob) run(ctx context.Context, stdout io.Writer, ttl time.Duration, refresh bool) error {
+func (b badgeJob) run(ctx context.Context, stdout io.Writer, ttl time.Duration, refresh bool, format string) error {
 	cache, err := newBadgeCache(badgeName(b.kind, b.since, b.config, b.branch), ttl)
 	if err != nil {
 		return err
@@ -165,10 +170,19 @@ func (b badgeJob) run(ctx context.Context, stdout io.Writer, ttl time.Duration, 
 			return nil // another refresh is running
 		}
 		defer unlock()
-		return cache.write(b.fetch(ctx))
+		data, err := json.Marshal(b.fetch(ctx))
+		if err != nil {
+			return err
+		}
+		return cache.write(string(data))
 	}
 	text, fresh := cache.read(time.Now())
-	fmt.Fprint(stdout, text)
+	var data badgeData
+	if json.Unmarshal([]byte(text), &data) == nil && data.Kind == b.kind {
+		fmt.Fprint(stdout, data.render(format))
+	} else {
+		fresh = false // nothing cached yet, or unreadable
+	}
 	if !fresh {
 		args := []string{"badge", b.kind, "--refresh", "--config", b.config, "--branch", b.branch}
 		if b.since != "" {
@@ -179,16 +193,15 @@ func (b badgeJob) run(ctx context.Context, stdout io.Writer, ttl time.Duration, 
 	return nil
 }
 
-// fetch renders the badge, or a warning badge when nothing could be
-// fetched (no repos file or token), so the status bar shows the problem.
-func (b badgeJob) fetch(ctx context.Context) string {
-	label := map[string]string{"ci": "GH", "prs": "PR"}[b.kind]
+// fetch reads what the badge shows, or a setup warning when nothing could
+// be fetched (no repos file or token), so the status bar shows the problem.
+func (b badgeJob) fetch(ctx context.Context) badgeData {
 	repos, err := loadRepos(b.config, b.branch)
 	if err == nil {
 		var gh *github
 		if gh, err = newGitHub(ctx); err == nil {
 			if b.kind == "ci" {
-				return renderBadge(gh.fetchAll(ctx, repos))
+				return ciBadge(gh.fetchAll(ctx, repos))
 			}
 			var since time.Time
 			if b.lookback > 0 {
@@ -196,18 +209,20 @@ func (b badgeJob) fetch(ctx context.Context) string {
 			}
 			var counts []PRCount
 			if counts, err = gh.openPRs(ctx, repos, since); err == nil {
-				return renderPRBadge(counts)
+				return prBadge(counts)
 			}
 		}
 	}
-	return "#[fg=" + hexMuted + "]" + label + " #[fg=" + hexRed + "]⚠ setup#[fg=default]"
+	return badgeData{Kind: b.kind, Setup: true}
 }
 
 // writeBadgeCache refreshes the named CI badge from statuses fetched for
 // other reasons, so the status bar catches up with what the user just saw.
 func writeBadgeCache(name string, statuses []RepoStatus) {
 	if cache, err := newBadgeCache(name, 0); err == nil {
-		cache.write(renderBadge(statuses))
+		if data, err := json.Marshal(ciBadge(statuses)); err == nil {
+			cache.write(string(data))
+		}
 	}
 }
 

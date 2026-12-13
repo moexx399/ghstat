@@ -215,6 +215,49 @@ different repo lists (say, work and personal) can sit side by side too.
 
 Either shows `⚠ setup` when there is no repos file or token.
 
+### Other status bars and prompts
+
+`--format` renders the same cached badge for other tools: `tmux` (the
+default), `plain` (no colours), `json`, `starship`, `waybar` and
+`sketchybar`. Every format shares one cache, so mixing them costs nothing
+extra.
+
+- **plain**: `GH ✗ 2 ⟳ 1 ✓ 5`, `GH ✓ ok`, `PR 3`.
+- **json**: `{"kind":"ci","failed":2,"running":1,"passed":5,"unreachable":0,"open":0,"setup":false,"state":"failed","text":"GH ✗ 2 ⟳ 1 ✓ 5"}`.
+  `state` is `failed`, `running`, `unreachable`, `setup` or `ok` for checks,
+  and `open`, `none`, `unreachable` or `setup` for PRs.
+- **starship**: the plain text, but nothing at all when every check passed
+  (or no PRs are open), so the module disappears from the prompt:
+
+  ```toml
+  # ~/.config/starship.toml
+  [custom.ghstat]
+  command = "ghstat badge --format starship"
+  when = true
+  style = "bold red"
+  format = "[$output]($style) "
+  ```
+
+- **waybar**: JSON with `text`, `tooltip`, and `class`/`alt` set to the
+  state, for styling `#custom-ghstat.failed` and so on:
+
+  ```json
+  "custom/ghstat": {
+    "exec": "ghstat badge --format waybar",
+    "return-type": "json",
+    "interval": 30
+  }
+  ```
+
+- **sketchybar**: one `sketchybar --set` argument per line (`label=…`,
+  `label.color=0xff…` by state, `icon=GH`):
+
+  ```sh
+  # plugins/ghstat.sh
+  IFS=$'\n'
+  sketchybar --set "$NAME" $(ghstat badge --format sketchybar)
+  ```
+
 ## API usage
 
 Each refresh makes one GraphQL request for every repo's branch head and the
