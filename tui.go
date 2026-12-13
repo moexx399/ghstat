@@ -39,6 +39,7 @@ type (
 		err  error
 	}
 	refreshSoonMsg struct{}
+	notifiedMsg    struct{ err error }
 	logMsg         struct {
 		key string // the check it was read for
 		log jobLog
@@ -75,9 +76,12 @@ type model struct {
 	checkCursor int
 	attention   bool // only repos with failing, running or unreachable checks
 
+	notify  notifier   // desktop notifications of checks that finish; nil for none
 	confirm *rerunPlan // awaiting y/n
 	log     *logView   // a check's log, open over the checks pane
 	note    string     // the outcome of the last action, until the next key
+
+	notifyFailed bool // a notification failed and that has been shown
 
 	width, height int
 }
@@ -131,6 +135,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	case statusesMsg:
+		var cmds []tea.Cmd
+		if cs := changes(m.statuses, msg.statuses); m.notify != nil && len(cs) > 0 && m.statuses != nil {
+			title, body := changeNotice(cs)
+			notify := m.notify
+			cmds = append(cmds, func() tea.Msg { return notifiedMsg{notify(title, body)} })
+		}
 		m.loading, m.statuses, m.at = false, msg.statuses, msg.at
 		if m.badge != "" {
 			writeBadgeCache(m.badge, msg.statuses)
@@ -139,7 +149,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clampChecks()
 		if m.every > 0 {
 			next := nextRefresh(m.every, m.gh.RateLimitedUntil(), time.Now())
-			return m, tea.Tick(next, func(time.Time) tea.Msg { return tickMsg{} })
+			cmds = append(cmds, tea.Tick(next, func(time.Time) tea.Msg { return tickMsg{} }))
+		}
+		return m, tea.Batch(cmds...)
+	case notifiedMsg:
+		if msg.err != nil && !m.notifyFailed {
+			// Say so once, rather than on every refresh.
+			m.notifyFailed, m.err = true, msg.err
 		}
 	case tickMsg:
 		if !m.loading {

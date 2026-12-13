@@ -76,7 +76,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	config := fs.String("config", defaultConfigPath(), "repos file")
 	branch := fs.String("branch", "", "check this branch in every repo")
 	var refreshEvery, ttl time.Duration
-	var refresh, asJSON, exitStatus bool
+	var refresh, asJSON, exitStatus, notify bool
 	var since, format string
 	switch cmd {
 	case "list":
@@ -84,6 +84,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fs.BoolVar(&exitStatus, "exit-status", false, "exit 1 if a check failed or a repo could not be read, 8 if checks are still running")
 	case "tui":
 		fs.DurationVar(&refreshEvery, "refresh", time.Minute, "auto-refresh interval (0 to disable)")
+		fs.BoolVar(&notify, "notify", false, "desktop notification when a check fails or passes")
 	case "badge":
 		fs.DurationVar(&ttl, "ttl", 5*time.Minute, "how long a cached badge is fresh")
 		fs.BoolVar(&refresh, "refresh", false, "fetch and rewrite the cached badge (run in the background by badge)")
@@ -146,6 +147,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	m := newModel(gh, repos, refreshEvery)
 	m.badge = badgeName("ci", "", *config, *branch)
+	if notify {
+		m.notify = desktopNotify
+	}
 	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
 	return err
 }
