@@ -38,6 +38,8 @@ const usage = `Usage:
   ghstat list [flags]         print every repo's checks once (--json for scripts)
   ghstat badge [ci] [flags]   cached status-bar badge of check results
   ghstat badge prs [flags]    cached status-bar badge of open PRs (--since 7d)
+  ghstat watch [owner/repo[:branch]]
+                              wait for a branch's checks to finish (default: this checkout)
   ghstat wrapped [flags]      your year on GitHub: commits, PRs, reviews, security fixes
   ghstat version
 
@@ -53,7 +55,7 @@ Flags:
 
 func run(args []string, stdout, stderr io.Writer) error {
 	cmd := "tui"
-	if len(args) > 0 && (args[0] == "list" || args[0] == "badge" || args[0] == "tui" || args[0] == "version" || args[0] == "wrapped") {
+	if len(args) > 0 && slices.Contains([]string{"list", "badge", "tui", "version", "wrapped", "watch"}, args[0]) {
 		cmd, args = args[0], args[1:]
 	}
 	kind := "ci"
@@ -69,6 +71,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if cmd == "wrapped" {
 		return runWrapped(args, stdout, stderr)
+	}
+	if cmd == "watch" {
+		return runWatch(args, stdout, stderr)
 	}
 
 	fs := flag.NewFlagSet("ghstat "+cmd, flag.ContinueOnError)
