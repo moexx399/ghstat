@@ -1,0 +1,3 @@
+kind: Added
+body: '`ghstat list --json` prints every repo''s checks as JSON, and `--exit-status` exits 1 when a check failed or a repo couldn''t be read and 8 while checks are still running'
+time: 2026-12-13T14:01:12.852119606-06:00

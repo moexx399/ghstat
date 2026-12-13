@@ -110,6 +110,7 @@ alongside an error for the check runs.
 ```text
 ghstat [--refresh 1m]     interactive TUI (prints the list when piped)
 ghstat list               print every repo's checks once
+ghstat list --json        the same as JSON, for scripts
 ghstat badge [--ttl 5m]   print the cached check-results badge for tmux
 ghstat badge prs [--since 7d] [--ttl 5m]
                           print the cached open pull request badge for tmux
@@ -129,6 +130,26 @@ repo; the PR badge counts open PRs into any branch).
 | `f` | only repos with failing, running or unreachable checks |
 | `r` | refresh (also automatic every `--refresh`) |
 | `q` | quit |
+
+### Scripting
+
+`ghstat list --json` prints every repo's branch, head commit, overall state
+(`passed`, `running`, `failed`, `skipped`, `unknown`, or `unreachable` when it
+couldn't be read), counts, errors and each check's name, source (`actions` or
+`commit`), state, raw status and conclusion, URL and `updated_at`, plus totals
+and an overall `state`:
+
+```sh
+ghstat list --json | jq -r '.repos[] | select(.state == "failed") | .repo'
+```
+
+With `--exit-status`, `list` exits like `gh pr checks`: `1` if any check
+failed or a repo couldn't be read, `8` if nothing failed but checks are still
+running, and `0` otherwise. It works with or without `--json`:
+
+```sh
+ghstat list --exit-status >/dev/null || echo "CI needs attention"
+```
 
 ### Wrapped
 
