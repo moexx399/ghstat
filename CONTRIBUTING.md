@@ -44,6 +44,10 @@ The tag triggers `.github/workflows/release.yml`, which runs GoReleaser with
 `.changes/<version>.md` as the release notes, publishes binaries to GitHub
 Releases, and updates the Homebrew cask in `moexx399/homebrew-tap`.
 
-One-time setup: create the `moexx399/homebrew-tap` repository and add a
-`HOMEBREW_TAP_GITHUB_TOKEN` secret (a fine-grained token with contents
-read/write on that repository) to this repository.
+It also commits the Scoop manifest `bucket/ghstat.json` to `moexx399/scoop-bucket`.
+
+One-time setup: create the `moexx399/homebrew-tap` and `moexx399/scoop-bucket`
+repositories and add a `HOMEBREW_TAP_GITHUB_TOKEN` secret (a fine-grained
+token with contents read/write on both repositories) to this repository. A
+separate `SCOOP_BUCKET_GITHUB_TOKEN` secret, if set, is used for the bucket
+instead.
