@@ -1,0 +1,3 @@
+kind: Added
+body: 'Press `R` in the TUI to re-run GitHub Actions checks (asks first): a check run re-runs its job, a workflow run its failed jobs, and on a repo every failed workflow run'
+time: 2026-12-13T14:06:37.210217477-06:00

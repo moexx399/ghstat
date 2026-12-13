@@ -109,6 +109,7 @@ func (g *github) RateLimitedUntil() time.Time {
 }
 
 type workflowRun struct {
+	ID                       int64
 	WorkflowID               int64 `json:"workflow_id"`
 	Name, Status, Conclusion string
 	HTMLURL                  string    `json:"html_url"`
@@ -143,6 +144,17 @@ func newGitHub(ctx context.Context) (*github, error) {
 		token = strings.TrimSpace(string(out))
 	}
 	return &github{base: base, token: token, http: &http.Client{Timeout: 20 * time.Second}}, nil
+}
+
+// apiMessage is an error response's status and GitHub's message, if any.
+func apiMessage(resp *http.Response) string {
+	var body struct{ Message string }
+	json.NewDecoder(resp.Body).Decode(&body)
+	msg := resp.Status
+	if body.Message != "" && !strings.HasSuffix(msg, body.Message) {
+		msg += ": " + body.Message
+	}
+	return msg
 }
 
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
@@ -184,13 +196,7 @@ func (g *github) get(ctx context.Context, path string, v any) (string, error) {
 		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		var body struct{ Message string }
-		json.NewDecoder(resp.Body).Decode(&body)
-		msg := resp.Status
-		if body.Message != "" && !strings.HasSuffix(msg, body.Message) {
-			msg += ": " + body.Message
-		}
-		return "", fmt.Errorf("GET %s: %s", strings.TrimPrefix(u, g.base), msg)
+		return "", fmt.Errorf("GET %s: %s", strings.TrimPrefix(u, g.base), apiMessage(resp))
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -385,7 +391,7 @@ func (g *github) actionRuns(ctx context.Context, repoPath, branch string) ([]Che
 	var checks []Check
 	for _, w := range workflows.Workflows {
 		if r := latest[w.ID]; w.State == "active" && r != nil {
-			checks = append(checks, Check{Name: w.Name, Source: SourceActions, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL, Updated: r.UpdatedAt})
+			checks = append(checks, Check{Name: w.Name, Source: SourceActions, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL, Updated: r.UpdatedAt, RunID: r.ID})
 		}
 	}
 	return checks, cmpOr(errs...)
@@ -400,6 +406,7 @@ func (g *github) checkRuns(ctx context.Context, repoPath, sha string) ([]Check, 
 			CheckRuns []struct {
 				Name, Status, Conclusion string
 				HTMLURL                  string     `json:"html_url"`
+				DetailsURL               string     `json:"details_url"`
 				StartedAt                *time.Time `json:"started_at"`
 				CompletedAt              *time.Time `json:"completed_at"`
 			} `json:"check_runs"`
@@ -409,7 +416,7 @@ func (g *github) checkRuns(ctx context.Context, repoPath, sha string) ([]Check, 
 			return nil, err
 		}
 		for _, r := range page.CheckRuns {
-			c := Check{Name: r.Name, Source: SourceCommit, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL}
+			c := Check{Name: r.Name, Source: SourceCommit, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL}.withJob(r.DetailsURL)
 			if t := cmpOr(r.CompletedAt, r.StartedAt); t != nil {
 				c.Updated = *t
 			}

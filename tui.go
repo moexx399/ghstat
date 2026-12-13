@@ -34,6 +34,11 @@ type (
 	}
 	tickMsg   struct{}
 	openedMsg struct{ err error }
+	rerunMsg  struct {
+		desc string
+		err  error
+	}
+	refreshSoonMsg struct{}
 )
 
 type model struct {
@@ -53,6 +58,9 @@ type model struct {
 	cursor      int // index into visible()
 	checkCursor int
 	attention   bool // only repos with failing, running or unreachable checks
+
+	confirm *rerunPlan // awaiting y/n
+	note    string     // the outcome of the last action, until the next key
 
 	width, height int
 }
@@ -122,6 +130,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case openedMsg:
 		m.err = msg.err
+	case rerunMsg:
+		if m.err = msg.err; m.err == nil {
+			m.note = "Requested: " + msg.desc
+			// Give GitHub a moment to queue the jobs, then show them.
+			return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return refreshSoonMsg{} })
+		}
+	case refreshSoonMsg:
+		if !m.loading {
+			return m, m.fetch()
+		}
 	case tea.KeyMsg:
 		return m.key(msg.String())
 	}
@@ -140,7 +158,23 @@ func (m *model) clampChecks() {
 }
 
 func (m model) key(k string) (tea.Model, tea.Cmd) {
-	m.err = nil
+	m.err, m.note = nil, ""
+	if plan := m.confirm; plan != nil {
+		m.confirm = nil
+		if k == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if k != "y" && k != "Y" && k != "enter" {
+			m.note = "Cancelled"
+			return m, nil
+		}
+		gh := m.gh
+		return m, func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			return rerunMsg{plan.desc, plan.do(ctx, gh)}
+		}
+	}
 	switch k {
 	case "ctrl+c", "q":
 		return m, tea.Quit
@@ -175,6 +209,21 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 		m.move(-1 << 20)
 	case "end", "G":
 		m.move(1 << 20)
+	case "R":
+		s, ok := m.selected()
+		if !ok {
+			return m, nil
+		}
+		var plan rerunPlan
+		var err error
+		if m.focus == checksPane && m.checkCursor < len(s.Checks) {
+			plan, err = planRerun(s.Name, s.Checks[m.checkCursor])
+		} else {
+			plan, err = planRerunFailed(s)
+		}
+		if m.err = err; err == nil {
+			m.confirm = &plan
+		}
 	case "o":
 		s, ok := m.selected()
 		if !ok {
@@ -250,9 +299,14 @@ func (m model) View() string {
 		header += graySt.Render("  · needs attention only")
 	}
 
-	help := graySt.Render("↑/↓ move • tab checks • o open in browser • f needs attention • r refresh • q quit")
-	if m.err != nil {
+	help := graySt.Render("↑/↓ move • tab checks • o open in browser • R re-run • f needs attention • r refresh • q quit")
+	switch {
+	case m.confirm != nil:
+		help = runSt.Render(strings.ToUpper(m.confirm.desc[:1])+m.confirm.desc[1:]+"?") + graySt.Render(" y/n")
+	case m.err != nil:
 		help = failSt.Render(m.err.Error())
+	case m.note != "":
+		help = passSt.Render(m.note)
 	}
 
 	visible := m.visible()
