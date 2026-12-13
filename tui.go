@@ -199,13 +199,22 @@ func (m *model) move(d int) {
 	m.checkCursor = 0
 }
 
+// openCommand is the command that opens url in the browser on goos.
+func openCommand(goos, url string) (string, []string) {
+	switch goos {
+	case "darwin":
+		return "open", []string{url}
+	case "windows":
+		// Not `cmd /c start`, which would read & and ^ in the URL as shell syntax.
+		return "rundll32", []string{"url.dll,FileProtocolHandler", url}
+	}
+	return "xdg-open", []string{url}
+}
+
 func openURL(url string) tea.Cmd {
 	return func() tea.Msg {
-		name := "xdg-open"
-		if runtime.GOOS == "darwin" {
-			name = "open"
-		}
-		cmd := exec.Command(name, url)
+		name, args := openCommand(runtime.GOOS, url)
+		cmd := exec.Command(name, args...)
 		if err := cmd.Start(); err != nil {
 			return openedMsg{fmt.Errorf("open %s: %w", url, err)}
 		}
