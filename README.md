@@ -108,7 +108,8 @@ alongside an error for the check runs.
 ## Usage
 
 ```text
-ghstat [--refresh 1m]     interactive TUI (prints the list when piped)
+ghstat [--refresh 1m] [--notify]
+                          interactive TUI (prints the list when piped)
 ghstat list               print every repo's checks once
 ghstat list --json        the same as JSON, for scripts
 ghstat badge [--ttl 5m]   print the cached check-results badge for tmux
@@ -132,6 +133,18 @@ repo; the PR badge counts open PRs into any branch).
 | `f` | only repos with failing, running or unreachable checks |
 | `r` | refresh (also automatic every `--refresh`) |
 | `q` | quit |
+
+### Notifications
+
+`ghstat --notify` shows a desktop notification when a check the TUI is
+watching fails or passes: a running check finishing, a failing one going
+green, or a re-run failing again (passing again isn't news). One
+notification covers everything that changed in a refresh, failures first.
+Checks seen for the first time don't notify, so opening the TUI is quiet.
+
+Notifications use `notify-send` on Linux (from libnotify), `osascript` on
+macOS and the built-in toast API through PowerShell on Windows. If they
+can't be shown, the TUI says so once.
 
 ### Scripting
 
