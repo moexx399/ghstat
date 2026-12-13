@@ -1,3 +1,0 @@
-kind: Added
-body: '`ghstat watch` waits for a branch''s checks to finish (by default the current checkout''s, after your push reaches GitHub), prints each as it changes, notifies, and exits 0, 1 or 8 like `list --exit-status`'
-time: 2026-12-13T14:18:52.458762607-06:00

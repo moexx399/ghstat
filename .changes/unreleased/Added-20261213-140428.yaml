@@ -1,3 +1,0 @@
-kind: Added
-body: '`ghstat badge --format` renders badges for other status bars and prompts: `plain`, `json`, `starship`, `waybar` and `sketchybar` (`tmux` stays the default)'
-time: 2026-12-13T14:04:28.620845165-06:00

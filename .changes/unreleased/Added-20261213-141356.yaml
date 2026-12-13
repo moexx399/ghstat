@@ -1,3 +1,0 @@
-kind: Added
-body: 'Press `enter` on a check in the TUI to read its GitHub Actions log: the failed step''s output, or the end of the log'
-time: 2026-12-13T14:13:56.163537529-06:00

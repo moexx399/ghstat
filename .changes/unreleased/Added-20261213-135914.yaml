@@ -1,3 +1,0 @@
-kind: Added
-body: Branch heads and their check runs and commit statuses are read for all repos in one GraphQL request (falling back to REST), so refreshes make far fewer requests; commit checks are now the ones GitHub rolls up for the commit, as on its commit page
-time: 2026-12-13T13:59:14.933990631-06:00
