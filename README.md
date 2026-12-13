@@ -1,9 +1,40 @@
-# ghstat
+<p align="center">
+  <img src="assets/logo.svg" alt="ghstat logo" width="120" height="120">
+</p>
+
+<h1 align="center">ghstat</h1>
+
+<p align="center">
+  GitHub Actions and commit check status for your repos, as a TUI, a CLI
+  summary and a tmux badge.
+</p>
+
+<p align="center">
+  <a href="https://github.com/moexx399/ghstat/actions/workflows/ci.yml"><img src="https://github.com/moexx399/ghstat/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/moexx399/ghstat/releases/latest"><img src="https://img.shields.io/github/v/release/moexx399/ghstat" alt="Latest release"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/moexx399/ghstat" alt="Go version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/moexx399/ghstat" alt="License: Apache-2.0"></a>
+</p>
 
 GitHub status at a glance for the repos you care about: the latest GitHub
 Actions run of each workflow and the checks on each branch's latest commit,
 as a TUI for a tmux popup and a one-shot summary for the shell, plus cached
 tmux status-bar badges for check results and open pull requests.
+
+- **One view of many repos**: every workflow's latest run and every check
+  run or commit status (including external CI such as Azure Pipelines or
+  SonarQube), from a plain-text list of `owner/repo[:branch]`.
+- **Keyboard TUI** that refreshes itself, filters down to what needs
+  attention, and opens any check in the browser.
+- **tmux badges** that never block the status bar: cached, refreshed in the
+  background, one per repos file and branch.
+- **`ghstat wrapped`**: a year in review across all of GitHub, as a
+  terminal report, plain text or JSON.
+- **Light on the API**: unchanged responses are revalidated with ETags,
+  which GitHub doesn't count against the rate limit, and a rate limit is
+  waited out rather than retried.
+- Single static binary for macOS, Linux and Windows (amd64 and arm64);
+  works with GitHub Enterprise Server.
 
 ```text
  ghstat  updated 17:56:18  ✗ 2 ⟳ 2 ⚠ 1 ✓ 6
@@ -61,6 +92,19 @@ The GitHub token comes from `$GH_TOKEN`, `$GITHUB_TOKEN`, or `gh auth token`
 (so being logged in with the GitHub CLI is enough). Set `$GH_HOST` for GitHub
 Enterprise Server, or `$GITHUB_API_URL` for any other API root.
 
+### Token permissions
+
+ghstat only reads. Use `gh auth login` or a classic token with the `repo`
+scope, which covers everything, including private repos and `wrapped`'s
+security alert counts. For public repos only, `public_repo` is enough
+(`wrapped` then reports the repos whose alerts it can't read rather than
+failing).
+
+Fine-grained personal access tokens only partly work: GitHub lets only
+classic tokens, OAuth apps and GitHub Apps read check runs, so with a
+fine-grained token each repo shows its Actions runs and commit statuses
+alongside an error for the check runs.
+
 ## Usage
 
 ```text
@@ -71,6 +115,7 @@ ghstat badge prs [--since 7d] [--ttl 5m]
                           print the cached open pull request badge for tmux
 ghstat wrapped [--year 2025] [--top 15] [--output text|plain|json]
                           your year on GitHub, overall and by repo
+ghstat version            print the version
 ```
 
 All take `--config FILE` and `--branch BRANCH` (check that branch in every
@@ -148,3 +193,23 @@ Each `--config` file and `--branch` also gets its own cache, so badges for
 different repo lists (say, work and personal) can sit side by side too.
 
 Either shows `⚠ setup` when there is no repos file or token.
+
+## API usage
+
+Each refresh makes about six REST requests per repo (default branch, latest
+commit, workflows, runs, check runs and combined status). The first refresh
+also makes one per active workflow that has no run among the branch's 100
+most recent; those results are remembered for the rest of the session. Repeat requests
+send `If-None-Match`, so in the TUI anything unchanged since the last refresh
+costs nothing against the 5,000 requests an hour GitHub allows. If GitHub
+does rate-limit ghstat, repos show `retry after HH:MM:SS` and automatic
+refreshes pause until then. The PR badge is a single GraphQL query.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): run `go test -race ./...` and
+`go vet ./...`, and add a changelog fragment with `changie new`.
+
+## License
+
+[Apache License 2.0](LICENSE).

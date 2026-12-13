@@ -62,7 +62,7 @@ scoops:
   - name: ghstat
     homepage: https://github.com/moexx399/ghstat
     description: GitHub Actions and commit check status for your repos, as a TUI, CLI summary and tmux badge
-    license: MIT
+    license: Apache-2.0
     directory: bucket
     commit_msg_template: "Update ghstat to {{ .Version }}"
     repository:
