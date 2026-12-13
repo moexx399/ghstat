@@ -1,0 +1,3 @@
+kind: Fixed
+body: Badges for different `--config` files or `--branch` values no longer overwrite each other's cache; `ghstat` and `ghstat list` now refresh the badge for whichever file and branch they show
+time: 2026-12-12T17:52:11.349280391-06:00
