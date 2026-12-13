@@ -33,6 +33,13 @@ brew trust --cask moexx399/tap/ghstat   # Homebrew 6+ requires trusting non-offi
 brew install --cask ghstat
 ```
 
+On Windows, with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add moexx399 https://github.com/moexx399/scoop-bucket
+scoop install moexx399/ghstat
+```
+
 Or with Go: `go install github.com/moexx399/ghstat@latest`.
 
 ## Setup
