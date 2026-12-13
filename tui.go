@@ -113,7 +113,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cursor = min(m.cursor, max(0, len(m.visible())-1))
 		m.clampChecks()
 		if m.every > 0 {
-			return m, tea.Tick(m.every, func(time.Time) tea.Msg { return tickMsg{} })
+			next := nextRefresh(m.every, m.gh.RateLimitedUntil(), time.Now())
+			return m, tea.Tick(next, func(time.Time) tea.Msg { return tickMsg{} })
 		}
 	case tickMsg:
 		if !m.loading {
@@ -125,6 +126,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.key(msg.String())
 	}
 	return m, nil
+}
+
+// nextRefresh is how long to wait before the next automatic refresh: every,
+// or longer while GitHub's rate limit lasts, so refreshing does not prolong it.
+func nextRefresh(every time.Duration, limitedUntil, now time.Time) time.Duration {
+	return max(every, limitedUntil.Sub(now)+time.Second)
 }
 
 func (m *model) clampChecks() {

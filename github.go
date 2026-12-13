@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +31,81 @@ type github struct {
 	// puts the new run among the recent runs.
 	mu        sync.Mutex
 	olderRuns map[string]*workflowRun
+
+	// cached holds the last 200 response to each GET with an ETag, so a
+	// repeat asks If-None-Match and a 304, which GitHub does not count
+	// against the rate limit, reuses it.
+	cached map[string]cachedResponse
+	// limitedUntil is when a rate limit GitHub reported lifts; until then
+	// requests fail at once rather than adding to it.
+	limitedUntil time.Time
+}
+
+type cachedResponse struct {
+	etag, next string
+	body       []byte
+}
+
+// maxCached bounds the ETag cache; commit-specific URLs pile up over a long
+// TUI session as branches move, so it is cleared when full.
+const maxCached = 2000
+
+// RateLimitError is GitHub refusing requests until Until.
+type RateLimitError struct{ Until time.Time }
+
+func (e *RateLimitError) Error() string {
+	return "GitHub API rate limit exceeded; retry after " + e.Until.Local().Format("15:04:05")
+}
+
+// rateLimit returns when the rate limit that refused resp lifts, or the zero
+// time when resp is not a rate limit response (a 403 can also mean no access).
+func rateLimit(resp *http.Response, now time.Time) time.Time {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
+		return time.Time{}
+	}
+	if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s >= 0 {
+		return now.Add(time.Duration(s) * time.Second) // secondary rate limit
+	}
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			return time.Unix(reset, 0)
+		}
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return now.Add(time.Minute) // GitHub's advice without a header
+	}
+	return time.Time{}
+}
+
+// checkLimit fails fast while a reported rate limit lasts.
+func (g *github) checkLimit(now time.Time) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if now.Before(g.limitedUntil) {
+		return &RateLimitError{g.limitedUntil}
+	}
+	return nil
+}
+
+// noteLimit records a rate limit in resp, returning its error if any.
+func (g *github) noteLimit(resp *http.Response) error {
+	until := rateLimit(resp, time.Now())
+	if until.IsZero() {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if until.After(g.limitedUntil) {
+		g.limitedUntil = until
+	}
+	return &RateLimitError{until}
+}
+
+// RateLimitedUntil is when the latest rate limit lifts (zero if none).
+func (g *github) RateLimitedUntil() time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.limitedUntil
 }
 
 type workflowRun struct {
@@ -77,6 +154,9 @@ func (g *github) get(ctx context.Context, path string, v any) (string, error) {
 	if !strings.HasPrefix(path, "http") {
 		u = g.base + path
 	}
+	if err := g.checkLimit(time.Now()); err != nil {
+		return "", err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", err
@@ -86,11 +166,23 @@ func (g *github) get(ctx context.Context, path string, v any) (string, error) {
 	if g.token != "" {
 		req.Header.Set("Authorization", "Bearer "+g.token)
 	}
+	g.mu.Lock()
+	prev, havePrev := g.cached[u]
+	g.mu.Unlock()
+	if havePrev {
+		req.Header.Set("If-None-Match", prev.etag)
+	}
 	resp, err := g.http.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && havePrev {
+		return prev.next, json.Unmarshal(prev.body, v)
+	}
+	if err := g.noteLimit(resp); err != nil {
+		return "", err
+	}
 	if resp.StatusCode != http.StatusOK {
 		var body struct{ Message string }
 		json.NewDecoder(resp.Body).Decode(&body)
@@ -100,13 +192,26 @@ func (g *github) get(ctx context.Context, path string, v any) (string, error) {
 		}
 		return "", fmt.Errorf("GET %s: %s", strings.TrimPrefix(u, g.base), msg)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
 		return "", err
 	}
-	if m := nextLink.FindStringSubmatch(resp.Header.Get("Link")); m != nil {
-		return m[1], nil
+	if err := json.Unmarshal(body, v); err != nil {
+		return "", err
 	}
-	return "", nil
+	var next string
+	if m := nextLink.FindStringSubmatch(resp.Header.Get("Link")); m != nil {
+		next = m[1]
+	}
+	if etag := resp.Header.Get("ETag"); etag != "" {
+		g.mu.Lock()
+		if g.cached == nil || len(g.cached) >= maxCached {
+			g.cached = map[string]cachedResponse{}
+		}
+		g.cached[u] = cachedResponse{etag: etag, next: next, body: body}
+		g.mu.Unlock()
+	}
+	return next, nil
 }
 
 // fetchAll fetches every repo's status concurrently, in config order.
@@ -407,6 +512,9 @@ func (g *github) graphqlURL() string {
 
 // post sends body as JSON to url and decodes the JSON response into v.
 func (g *github) post(ctx context.Context, url string, body, v any) error {
+	if err := g.checkLimit(time.Now()); err != nil {
+		return err
+	}
 	b, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -424,6 +532,9 @@ func (g *github) post(ctx context.Context, url string, body, v any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if err := g.noteLimit(resp); err != nil {
+		return err
+	}
 	if resp.StatusCode != http.StatusOK {
 		var e struct{ Message string }
 		json.NewDecoder(resp.Body).Decode(&e)
