@@ -28,12 +28,12 @@ type Check struct {
 	RunID, JobID int64
 }
 
-// actionsJob matches the details URL of a check run made by GitHub Actions.
-var actionsJob = regexp.MustCompile(`/actions/runs/(\d+)/job/(\d+)`)
+// actionsJobURL matches the details URL of a check run made by GitHub Actions.
+var actionsJobURL = regexp.MustCompile(`/actions/runs/(\d+)/job/(\d+)`)
 
 // withJob sets RunID and JobID from an Actions check run's details URL.
 func (c Check) withJob(detailsURL string) Check {
-	if m := actionsJob.FindStringSubmatch(detailsURL); m != nil {
+	if m := actionsJobURL.FindStringSubmatch(detailsURL); m != nil {
 		c.RunID, _ = strconv.ParseInt(m[1], 10, 64)
 		c.JobID, _ = strconv.ParseInt(m[2], 10, 64)
 	}

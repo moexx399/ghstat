@@ -39,7 +39,23 @@ type (
 		err  error
 	}
 	refreshSoonMsg struct{}
+	logMsg         struct {
+		key string // the check it was read for
+		log jobLog
+		err error
+	}
 )
+
+// logView is a check's log, shown in place of the checks pane.
+type logView struct {
+	key     string // repo and check, to drop a stale load
+	check   Check
+	repo    string
+	log     jobLog
+	loading bool
+	err     error
+	offset  int // lines scrolled up from the end
+}
 
 type model struct {
 	gh    *github
@@ -60,6 +76,7 @@ type model struct {
 	attention   bool // only repos with failing, running or unreachable checks
 
 	confirm *rerunPlan // awaiting y/n
+	log     *logView   // a check's log, open over the checks pane
 	note    string     // the outcome of the last action, until the next key
 
 	width, height int
@@ -108,7 +125,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case spinner.TickMsg:
-		if m.loading {
+		if m.loading || m.log != nil && m.log.loading {
 			var cmd tea.Cmd
 			m.spin, cmd = m.spin.Update(msg)
 			return m, cmd
@@ -135,6 +152,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note = "Requested: " + msg.desc
 			// Give GitHub a moment to queue the jobs, then show them.
 			return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return refreshSoonMsg{} })
+		}
+	case logMsg:
+		if m.log != nil && m.log.key == msg.key {
+			m.log.loading, m.log.log, m.log.err = false, msg.log, msg.err
 		}
 	case refreshSoonMsg:
 		if !m.loading {
@@ -175,6 +196,9 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 			return rerunMsg{plan.desc, plan.do(ctx, gh)}
 		}
 	}
+	if m.log != nil {
+		return m.logKey(k)
+	}
 	switch k {
 	case "ctrl+c", "q":
 		return m, tea.Quit
@@ -192,8 +216,13 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 		m.attention = !m.attention
 		m.cursor, m.checkCursor, m.focus = 0, 0, reposPane
 	case "tab", "right", "l", "enter":
-		if s, ok := m.selected(); ok && len(s.Checks) > 0 && m.focus == reposPane {
+		s, ok := m.selected()
+		switch {
+		case !ok || len(s.Checks) == 0:
+		case m.focus == reposPane:
 			m.focus = checksPane
+		case k == "enter" && m.checkCursor < len(s.Checks):
+			return m.openLog(s, s.Checks[m.checkCursor])
 		}
 	case "shift+tab", "left", "h":
 		m.focus = reposPane
@@ -238,6 +267,129 @@ func (m model) key(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// layout splits the rows below the header between repos and the pane below
+// (checks, or a log, which gets more room).
+func (m model) layout() (repoRows, lowerRows int) {
+	_, h := appSt.GetFrameSize()
+	body := max(8, m.height-h) - 4 // header, blank, detail title, help
+	repoRows = min(max(len(m.visible()), 1), max(3, body/2))
+	if m.log != nil {
+		repoRows = min(repoRows, 3)
+	}
+	return repoRows, max(1, body-repoRows)
+}
+
+// logRows is how many log lines fit.
+func (m model) logRows() int {
+	_, rows := m.layout()
+	return max(1, rows-1) // less the step line
+}
+
+func (m model) logTitle() string {
+	lv := m.log
+	title := lv.check.Name
+	if lv.log.Job != "" && lv.log.Job != lv.check.Name {
+		title += " › " + lv.log.Job
+	}
+	return title + graySt.Render(" · log")
+}
+
+// renderLog is the open log: the failed step, then as many of its last
+// lines as fit, scrolled up by offset.
+func (m model) renderLog(rows, width int) string {
+	lv := m.log
+	var b strings.Builder
+	line := func(s string) {
+		b.WriteString(s + "\n")
+		rows--
+	}
+	switch {
+	case lv.loading:
+		line("  " + m.spin.View() + graySt.Render(" Reading the log…"))
+	case lv.err != nil:
+		line(failSt.Render(truncate("  "+lv.err.Error(), width)))
+	default:
+		st := lv.log.State
+		step := st.style().Render(st.icon()+" "+st.String()) + graySt.Render(" · ")
+		if lv.log.Step != "" {
+			step += failSt.Render("failed at: " + lv.log.Step)
+		} else {
+			step += graySt.Render("end of the log")
+		}
+		line("  " + truncate(step, width-2))
+		if lv.log.Note != "" {
+			line(graySt.Render(truncate("  "+lv.log.Note, width)))
+		}
+		lines := lv.log.Lines
+		end := max(0, len(lines)-lv.offset)
+		start := max(0, end-rows)
+		for _, l := range lines[start:end] {
+			switch {
+			case strings.HasPrefix(l, "##[error]"):
+				l = failSt.Render(truncate("  "+strings.TrimPrefix(l, "##[error]"), width))
+			case strings.HasPrefix(l, "##[warning]"):
+				l = runSt.Render(truncate("  "+strings.TrimPrefix(l, "##[warning]"), width))
+			case strings.HasPrefix(l, "##[group]"):
+				l = headSt.Render(truncate("  ▸ "+strings.TrimPrefix(l, "##[group]"), width))
+			default:
+				l = truncate("  "+l, width)
+			}
+			line(l)
+		}
+	}
+	return b.String() + strings.Repeat("\n", max(0, rows))
+}
+
+// openLog shows check c's log, reading it in the background.
+func (m model) openLog(s RepoStatus, c Check) (tea.Model, tea.Cmd) {
+	key := s.Name + "@" + s.Branch + "#" + c.Source + c.Name
+	m.log = &logView{key: key, check: c, repo: s.Name, loading: true}
+	gh := m.gh
+	return m, tea.Batch(m.spin.Tick, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		l, err := gh.jobLog(ctx, s.Name, c)
+		return logMsg{key, l, err}
+	})
+}
+
+// logKey handles keys while a log is open.
+func (m model) logKey(k string) (tea.Model, tea.Cmd) {
+	lv := *m.log
+	m.log = &lv
+	page := max(1, m.logRows()-1)
+	switch k {
+	case "ctrl+c", "q":
+		return m, tea.Quit
+	case "esc", "left", "h", "enter", "backspace":
+		m.log = nil
+	case "up", "k":
+		lv.offset++
+	case "down", "j":
+		lv.offset--
+	case "pgup", "b":
+		lv.offset += page
+	case "pgdown", " ":
+		lv.offset -= page
+	case "home", "g":
+		lv.offset = len(lv.log.Lines)
+	case "end", "G":
+		lv.offset = 0
+	case "o":
+		url := cmpOr(lv.log.URL, lv.check.URL)
+		if url != "" {
+			return m, openURL(url)
+		}
+	case "R":
+		plan, err := planRerun(lv.repo, lv.check)
+		if m.err = err; err == nil {
+			m.confirm = &plan
+		}
+	}
+	lv.offset = max(0, min(lv.offset, len(lv.log.Lines)-m.logRows()))
+	return m, nil
+}
+
 func (m *model) move(d int) {
 	if m.focus == checksPane {
 		s, _ := m.selected()
@@ -273,8 +425,8 @@ func openURL(url string) tea.Cmd {
 }
 
 func (m model) View() string {
-	w, h := appSt.GetFrameSize()
-	width, height := max(20, m.width-w), max(8, m.height-h)
+	w, _ := appSt.GetFrameSize()
+	width := max(20, m.width-w)
 
 	var total Counts
 	unreachable := 0
@@ -299,7 +451,10 @@ func (m model) View() string {
 		header += graySt.Render("  · needs attention only")
 	}
 
-	help := graySt.Render("↑/↓ move • tab checks • o open in browser • R re-run • f needs attention • r refresh • q quit")
+	help := graySt.Render("↑/↓ move • tab checks • enter log • o open in browser • R re-run • f needs attention • r refresh • q quit")
+	if m.log != nil {
+		help = graySt.Render("↑/↓ scroll • g/G top/bottom • o open in browser • R re-run • esc back • q quit")
+	}
 	switch {
 	case m.confirm != nil:
 		help = runSt.Render(strings.ToUpper(m.confirm.desc[:1])+m.confirm.desc[1:]+"?") + graySt.Render(" y/n")
@@ -311,9 +466,7 @@ func (m model) View() string {
 
 	visible := m.visible()
 	s, ok := m.selected()
-	body := height - 4 // header, blank, detail title, help
-	repoRows := min(max(len(visible), 1), max(3, body/2))
-	checkRows := max(1, body-repoRows)
+	repoRows, checkRows := m.layout()
 
 	var b strings.Builder
 	b.WriteString(header + "\n\n")
@@ -325,8 +478,15 @@ func (m model) View() string {
 			title += graySt.Render(" @ " + s.SHA[:7])
 		}
 	}
+	if m.log != nil {
+		title = m.logTitle()
+	}
 	b.WriteString(headSt.Render("── ") + headSt.Render(title) + " " + headSt.Render(strings.Repeat("─", max(0, min(width, 90)-lipgloss.Width(title)-4))) + "\n")
-	b.WriteString(m.renderChecks(s, checkRows, width))
+	if m.log != nil {
+		b.WriteString(m.renderLog(checkRows, width))
+	} else {
+		b.WriteString(m.renderChecks(s, checkRows, width))
+	}
 	b.WriteString(help)
 	return appSt.Render(b.String())
 }

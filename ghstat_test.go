@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,6 +101,34 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 		reply(w, map[string]any{"statuses": []map[string]any{
 			{"context": "sonar", "state": "pending", "target_url": "https://sonar", "updated_at": ts(2)},
 		}})
+	})
+	// Jobs and their logs: job 88 failed at "Run go test"; its log is
+	// served through a redirect to storage, as GitHub does.
+	job88 := map[string]any{"id": 88, "name": "unit", "status": "completed", "conclusion": "failure", "html_url": "https://github.com/acme/api/actions/runs/2/job/88",
+		"steps": []map[string]any{
+			// Step names are the workflow's own; the log shows the command.
+			{"name": "Set up job", "status": "completed", "conclusion": "success", "number": 1, "started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:00:01Z"},
+			{"name": "Run tests", "status": "completed", "conclusion": "failure", "number": 2, "started_at": "2026-01-01T00:00:02Z", "completed_at": "2026-01-01T00:00:04Z"},
+			{"name": "Never", "status": "completed", "conclusion": "skipped", "number": 3, "started_at": nil, "completed_at": nil},
+			{"name": "Complete job", "status": "completed", "conclusion": "success", "number": 4, "started_at": "2026-01-01T00:00:05Z", "completed_at": "2026-01-01T00:00:05Z"},
+		}}
+	mux.HandleFunc("GET /repos/acme/api/actions/jobs/88", func(w http.ResponseWriter, r *http.Request) { reply(w, job88) })
+	mux.HandleFunc("GET /repos/acme/api/actions/runs/2/jobs", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]any{"jobs": []map[string]any{{"id": 87, "name": "lint", "status": "completed", "conclusion": "success"}, job88}})
+	})
+	mux.HandleFunc("GET /repos/acme/api/actions/jobs/88/logs", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/storage/88.log?sig=x", http.StatusFound)
+	})
+	mux.HandleFunc("GET /storage/88.log", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "\ufeff2026-01-01T00:00:00.0000000Z ##[group]Set up job\r\n"+
+			"2026-01-01T00:00:01.0000000Z Runner\n"+
+			"2026-01-01T00:00:01.0000000Z ##[endgroup]\n"+
+			"2026-01-01T00:00:02.0000000Z ##[group]Run go test ./...\n"+
+			"2026-01-01T00:00:02.0000000Z go test ./...\n"+
+			"2026-01-01T00:00:02.0000000Z ##[endgroup]\n"+
+			"2026-01-01T00:00:03.0000000Z \x1b[31m--- FAIL: TestThing\x1b[0m	check.go:1\n"+
+			"2026-01-01T00:00:04.0000000Z ##[error]Process completed with exit code 1.\n"+
+			"2026-01-01T00:00:05.0000000Z Cleaning up orphan processes\n")
 	})
 	// Re-runs: record what was asked for.
 	mux.HandleFunc("POST /repos/acme/api/actions/{kind}/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
