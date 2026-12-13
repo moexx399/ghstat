@@ -110,7 +110,8 @@ func (g *github) RateLimitedUntil() time.Time {
 
 type workflowRun struct {
 	ID                       int64
-	WorkflowID               int64 `json:"workflow_id"`
+	WorkflowID               int64  `json:"workflow_id"`
+	HeadSHA                  string `json:"head_sha"`
 	Name, Status, Conclusion string
 	HTMLURL                  string    `json:"html_url"`
 	UpdatedAt                time.Time `json:"updated_at"`
@@ -391,7 +392,7 @@ func (g *github) actionRuns(ctx context.Context, repoPath, branch string) ([]Che
 	var checks []Check
 	for _, w := range workflows.Workflows {
 		if r := latest[w.ID]; w.State == "active" && r != nil {
-			checks = append(checks, Check{Name: w.Name, Source: SourceActions, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL, Updated: r.UpdatedAt, RunID: r.ID})
+			checks = append(checks, Check{Name: w.Name, Source: SourceActions, Status: r.Status, Conclusion: r.Conclusion, URL: r.HTMLURL, Updated: r.UpdatedAt, RunID: r.ID, HeadSHA: r.HeadSHA})
 		}
 	}
 	return checks, cmpOr(errs...)

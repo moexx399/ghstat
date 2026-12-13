@@ -26,6 +26,10 @@ type Check struct {
 	// GitHub Actions only: the workflow run, and for a check run its job
 	// (an Actions job is a check run with the same ID). Zero otherwise.
 	RunID, JobID int64
+	// HeadSHA is the commit an Actions workflow run ran on, which can be
+	// older than the branch's head. Empty for commit checks, which are all
+	// on the head.
+	HeadSHA string
 }
 
 // actionsJobURL matches the details URL of a check run made by GitHub Actions.

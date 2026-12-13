@@ -112,6 +112,8 @@ ghstat [--refresh 1m] [--notify]
                           interactive TUI (prints the list when piped)
 ghstat list               print every repo's checks once
 ghstat list --json        the same as JSON, for scripts
+ghstat watch [owner/repo[:branch]]
+                          wait for a branch's checks to finish (default: this checkout)
 ghstat badge [--ttl 5m]   print the cached check-results badge for tmux
 ghstat badge prs [--since 7d] [--ttl 5m]
                           print the cached open pull request badge for tmux
@@ -133,6 +135,26 @@ repo; the PR badge counts open PRs into any branch).
 | `f` | only repos with failing, running or unreachable checks |
 | `r` | refresh (also automatic every `--refresh`) |
 | `q` | quit |
+
+### Watch
+
+`ghstat watch` follows one branch until its checks finish, printing each
+check as it changes, then sends a desktop notification and exits `0` if
+everything passed or `1` if anything failed (`8` if `--timeout`, an hour by
+default, runs out first):
+
+```sh
+git push && ghstat watch
+```
+
+Run in a git checkout, it watches the current branch on the remote it
+pushes to (its upstream, else `origin`) and first waits for your local
+`HEAD` commit to reach GitHub, so it doesn't report on the commit before
+your push. Only checks on that commit count: Actions runs left over from
+earlier commits are ignored. If the commit never arrives (say, you didn't
+push) it watches GitHub's head after two minutes. Name a repo to watch
+anything else: `ghstat watch acme/api:main`. `--interval` (default `10s`)
+sets how often it checks, and `--notify=false` turns the notification off.
 
 ### Notifications
 
