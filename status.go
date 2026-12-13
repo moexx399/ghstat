@@ -195,54 +195,10 @@ func renderList(statuses []RepoStatus, width int) string {
 }
 
 // renderBadge is a one-line tmux status-bar summary using #[fg=…] styles.
-func renderBadge(statuses []RepoStatus) string {
-	var c Counts
-	unreachable := 0
-	for _, s := range statuses {
-		if len(s.Checks) == 0 && len(s.Errors) > 0 {
-			unreachable++
-		}
-		for _, ch := range s.Checks {
-			c.add(ch.State())
-		}
-	}
-	out := "#[fg=" + hexMuted + "]GH "
-	if c.Failed == 0 && c.Running == 0 && unreachable == 0 {
-		out += "#[fg=" + hexGreen + "]✓ ok"
-	} else {
-		if c.Failed > 0 {
-			out += fmt.Sprintf("#[fg=%s]✗ %d ", hexRed, c.Failed)
-		}
-		if c.Running > 0 {
-			out += fmt.Sprintf("#[fg=%s]⟳ %d ", hexYellow, c.Running)
-		}
-		if unreachable > 0 {
-			out += fmt.Sprintf("#[fg=%s]⚠ %d ", hexGray, unreachable)
-		}
-		out += fmt.Sprintf("#[fg=%s]✓ %d", hexGreen, c.Passed)
-	}
-	return out + "#[fg=default]"
-}
+func renderBadge(statuses []RepoStatus) string { return ciBadge(statuses).render("tmux") }
 
 // renderPRBadge is a one-line tmux status-bar count of open pull requests.
-func renderPRBadge(counts []PRCount) string {
-	open, unreachable := 0, 0
-	for _, c := range counts {
-		open += c.Open
-		if c.Err != "" {
-			unreachable++
-		}
-	}
-	color := hexBlue
-	if open == 0 {
-		color = hexMuted
-	}
-	out := fmt.Sprintf("#[fg=%s]PR #[fg=%s]%d", hexMuted, color, open)
-	if unreachable > 0 {
-		out += fmt.Sprintf(" #[fg=%s]⚠ %d", hexGray, unreachable)
-	}
-	return out + "#[fg=default]"
-}
+func renderPRBadge(counts []PRCount) string { return prBadge(counts).render("tmux") }
 
 // parseSince parses a lookback such as 36h, 7d or 2w ("" means none).
 func parseSince(s string) (time.Duration, error) {

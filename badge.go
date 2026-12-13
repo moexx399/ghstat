@@ -9,9 +9,10 @@ import (
 	"time"
 )
 
-// Each tmux badge is served from a cache so the status bar never waits on
-// GitHub: a fresh cache is printed as is; a stale one is printed and a
-// detached `ghstat badge KIND --refresh` rewrites it for the next tick.
+// Each badge is served from a cache so the status bar never waits on
+// GitHub: a fresh cache is printed in the requested format; a stale one is
+// printed and a detached `ghstat badge KIND --refresh` rewrites it for the
+// next tick. The cache holds badgeData as JSON, so every format shares it.
 type badgeCache struct {
 	path string
 	ttl  time.Duration
@@ -50,7 +51,7 @@ func newBadgeCache(name string, ttl time.Duration) (badgeCache, error) {
 	if err != nil {
 		return badgeCache{}, err
 	}
-	return badgeCache{path: filepath.Join(dir, "ghstat", "badge-"+name), ttl: ttl}, nil
+	return badgeCache{path: filepath.Join(dir, "ghstat", "badge-"+name+".json"), ttl: ttl}, nil
 }
 
 // read returns the cached badge and whether it is still fresh.
