@@ -13,8 +13,13 @@ permissions:
 jobs:
   fragment:
     # Only Dependabot's own pushes; the fragment commit below is not one, so
-    # it cannot retrigger this job.
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    # it cannot retrigger this job. Skips action updates: this job runs the
+    # PR's own workflow file, so an updated action would get the write token
+    # before anyone has reviewed it. Those PRs get no fragment.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]' &&
+      !startsWith(github.head_ref, 'dependabot/github_actions/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
