@@ -24,6 +24,18 @@ jobs:
           version: v2.19.0 # Keep in step with release.yml.
           args: check
 
+  govulncheck:
+    # Fails on known vulnerabilities reachable from our code, in dependencies
+    # or the standard library. Uses the Go version from go.mod, the same one
+    # release.yml builds with, so the result applies to the released binaries.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   changelog:
     # Every PR must add a changie fragment (`changie new`), unless labelled
     # skip-changelog (e.g. CI-only or docs typo changes). Dependabot PRs get
