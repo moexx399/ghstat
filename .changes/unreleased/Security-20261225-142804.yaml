@@ -1,3 +1,0 @@
-kind: Security
-body: Build releases with Go 1.26.12 to pick up upstream security fixes in the standard library
-time: 2026-12-25T14:28:04.657777659-06:00
