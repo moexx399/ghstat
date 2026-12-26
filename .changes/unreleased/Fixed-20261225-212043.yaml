@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'Clean control characters from displayed text: check, workflow, job and branch names, job logs, `wrapped` and error messages'
-time: 2026-12-25T21:20:43.281411163-06:00
