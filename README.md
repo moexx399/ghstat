@@ -73,6 +73,14 @@ scoop install moexx399/ghstat
 
 Or with Go: `go install github.com/moexx399/ghstat@latest`.
 
+Releases after v1.2.1 carry GitHub build provenance attestations for the
+archives and `checksums.txt`. To check that a download was built by this
+repository's release workflow:
+
+```bash
+gh attestation verify ghstat_<version>_<os>_<arch>.tar.gz -R moexx399/ghstat
+```
+
 ## Setup
 
 List repos in `~/.config/ghstat/repos.conf` (or under `$XDG_CONFIG_HOME`,
