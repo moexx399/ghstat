@@ -25,48 +25,11 @@ archives:
       - README.md
       - CHANGELOG.md
 
+# GoReleaser only builds. release.yml attests and publishes the files, and
+# homebrew-tap and scoop-bucket fetch new releases themselves. They expect
+# these archive names and checksums.txt.
 release:
-  github:
-    owner: moexx399
-    name: ghstat
+  disable: true
 
 checksum:
   name_template: checksums.txt
-
-# Release notes come from changie via --release-notes (see
-# .github/workflows/release.yml). Do not set changelog.disable: it also skips
-# loading the --release-notes file, leaving the release body empty.
-
-homebrew_casks:
-  - name: ghstat
-    binaries: [ghstat]
-    homepage: https://github.com/moexx399/ghstat
-    description: GitHub Actions and commit check status for your repos, as a TUI, CLI summary and tmux badge
-    repository:
-      owner: moexx399
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-    hooks:
-      post:
-        # install_steps (GoReleaser >= v2.19) renders Homebrew's
-        # postflight_steps; the older `install` renders deprecated postflight.
-        install_steps: |
-          on_macos do
-            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/ghstat"]
-          end
-
-# Windows: `scoop bucket add moexx399 https://github.com/moexx399/scoop-bucket`
-# then `scoop install moexx399/ghstat`. The manifest points at the windows zip
-# archives and sits in the bucket's bucket/ directory beside its other tools.
-scoops:
-  - name: ghstat
-    homepage: https://github.com/moexx399/ghstat
-    description: GitHub Actions and commit check status for your repos, as a TUI, CLI summary and tmux badge
-    license: Apache-2.0
-    directory: bucket
-    commit_msg_template: "Update ghstat to {{ .Version }}"
-    repository:
-      owner: moexx399
-      name: scoop-bucket
-      # Contents read/write on moexx399/scoop-bucket; see release.yml.
-      token: "{{ .Env.SCOOP_BUCKET_GITHUB_TOKEN }}"

@@ -1,0 +1,3 @@
+kind: Security
+body: Release archives and checksums.txt carry GitHub build provenance attestations, which `gh attestation verify` can check
+time: 2026-12-26T10:30:00.000000000-06:00
