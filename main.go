@@ -28,7 +28,7 @@ func main() {
 		os.Exit(int(code))
 	case errors.Is(err, flag.ErrHelp):
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "ghstat:", err)
+		fmt.Fprintln(os.Stderr, "ghstat:", cleanLines(err.Error()))
 		os.Exit(1)
 	}
 }
@@ -292,9 +292,7 @@ func runWrapped(args []string, stdout, stderr io.Writer) error {
 	}
 	switch *output {
 	case "json":
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(w)
+		return writeJSON(stdout, w)
 	case "plain":
 		_, err = io.WriteString(stdout, renderWrappedPlain(w, *top))
 		return err

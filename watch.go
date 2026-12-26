@@ -96,7 +96,7 @@ func watch(ctx context.Context, out io.Writer, repo Repo, wantSHA string, fetch 
 	start := time.Now()
 	label := repo.Name
 	if repo.Branch != "" {
-		label += ":" + repo.Branch
+		label += ":" + cleanText(repo.Branch)
 	}
 	say := func(format string, a ...any) {
 		fmt.Fprintf(out, "%s  %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, a...))

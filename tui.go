@@ -323,7 +323,7 @@ func (m model) renderLog(rows, width int) string {
 	case lv.loading:
 		line("  " + m.spin.View() + graySt.Render(" Reading the log…"))
 	case lv.err != nil:
-		line(failSt.Render(truncate("  "+lv.err.Error(), width)))
+		line(failSt.Render(truncate("  "+cleanText(lv.err.Error()), width)))
 	default:
 		st := lv.log.State
 		step := st.style().Render(st.icon()+" "+st.String()) + graySt.Render(" · ")
@@ -475,7 +475,7 @@ func (m model) View() string {
 	case m.confirm != nil:
 		help = runSt.Render(strings.ToUpper(m.confirm.desc[:1])+m.confirm.desc[1:]+"?") + graySt.Render(" y/n")
 	case m.err != nil:
-		help = failSt.Render(m.err.Error())
+		help = failSt.Render(cleanLines(m.err.Error()))
 	case m.note != "":
 		help = passSt.Render(m.note)
 	}
@@ -489,7 +489,7 @@ func (m model) View() string {
 	b.WriteString(m.renderRepos(visible, repoRows, width))
 	title := "No repos need attention"
 	if ok {
-		title = s.Label() + graySt.Render(" · "+s.Branch)
+		title = s.Label() + graySt.Render(" · "+cleanText(s.Branch))
 		if len(s.SHA) >= 7 {
 			title += graySt.Render(" @ " + s.SHA[:7])
 		}

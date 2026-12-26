@@ -58,7 +58,7 @@ type RepoStatus struct {
 func (s RepoStatus) Label() string {
 	_, name, _ := strings.Cut(s.Name, "/")
 	if s.Branch != "" && !s.DefaultBranch && s.Branch != "main" {
-		name += " (" + s.Branch + ")"
+		name += " (" + cleanText(s.Branch) + ")"
 	}
 	return name
 }

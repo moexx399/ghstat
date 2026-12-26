@@ -66,12 +66,12 @@ func (g *github) jobLog(ctx context.Context, repo string, c Check) (jobLog, erro
 			}
 		}
 	}
-	l := jobLog{Job: job.Name, URL: job.HTMLURL, State: Check{Status: job.Status, Conclusion: job.Conclusion}.State()}
+	l := jobLog{Job: cleanText(job.Name), URL: job.HTMLURL, State: Check{Status: job.Status, Conclusion: job.Conclusion}.State()}
 	var failed *jobStep
 	for i, s := range job.Steps {
 		if (Check{Conclusion: s.Conclusion}).State() == stateFailed {
 			failed = &job.Steps[i]
-			l.Step = s.Name
+			l.Step = cleanText(s.Name)
 			break
 		}
 	}
@@ -142,7 +142,7 @@ func (g *github) raw(ctx context.Context, path string) (string, error) {
 
 var (
 	logTimestamp = regexp.MustCompile(`^\x{FEFF}?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) ?`)
-	ansiEscape   = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]`)
+	ansiEscape   = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_]`)
 )
 
 // logLine is a line of a job log and when it was written.
@@ -170,11 +170,12 @@ func parseLog(text string) []logLine {
 			switch {
 			case r == '\t':
 				return ' '
-			case r < 0x20 || r == 0x7f || r == 0xFEFF:
+			case r < 0x20 || r >= 0x7f && r <= 0x9f || r == 0xFEFF:
 				return -1
 			}
 			return r
 		}, line)
+		line = cleanText(line) // bidirectional and zero-width characters
 		lines = append(lines, logLine{at, line})
 	}
 	return lines
