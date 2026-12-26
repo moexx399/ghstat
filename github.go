@@ -155,7 +155,7 @@ func apiMessage(resp *http.Response) string {
 	if body.Message != "" && !strings.HasSuffix(msg, body.Message) {
 		msg += ": " + body.Message
 	}
-	return msg
+	return cleanText(msg)
 }
 
 var nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
@@ -251,8 +251,9 @@ func (g *github) fetchRepo(ctx context.Context, r Repo) RepoStatus {
 // check runs and commit statuses on the branch's latest commit, taking the
 // head and its checks from head when it is given. Sources that fail are
 // recorded in Errors; the rest are still shown.
-func (g *github) fetchRepoAt(ctx context.Context, r Repo, head *commitHead) RepoStatus {
-	s := RepoStatus{Repo: r, Branch: r.Branch}
+func (g *github) fetchRepoAt(ctx context.Context, r Repo, head *commitHead) (s RepoStatus) {
+	s = RepoStatus{Repo: r, Branch: r.Branch}
+	defer func() { s.clean() }()
 	repoPath := "/repos/" + r.Name
 	if head != nil {
 		if head.err != "" {
@@ -526,7 +527,7 @@ func (g *github) openPRs(ctx context.Context, repos []Repo, since time.Time) ([]
 		return nil, err
 	}
 	if resp.Data == nil && len(resp.Errors) > 0 {
-		return nil, errors.New(resp.Errors[0].Message)
+		return nil, errors.New(cleanText(resp.Errors[0].Message))
 	}
 	counts := make([]PRCount, len(names))
 	for i, name := range names {
@@ -542,7 +543,7 @@ func (g *github) openPRs(ctx context.Context, repos []Repo, since time.Time) ([]
 		if len(e.Path) > 0 {
 			if alias, ok := e.Path[0].(string); ok {
 				if _, err := fmt.Sscanf(alias, "r%d", &i); err == nil && i < len(counts) {
-					counts[i].Err = e.Message
+					counts[i].Err = cleanText(e.Message)
 				}
 			}
 		}
@@ -586,7 +587,7 @@ func (g *github) post(ctx context.Context, url string, body, v any) error {
 	if resp.StatusCode != http.StatusOK {
 		var e struct{ Message string }
 		json.NewDecoder(resp.Body).Decode(&e)
-		return fmt.Errorf("POST %s: %s %s", strings.TrimPrefix(url, g.base), resp.Status, e.Message)
+		return fmt.Errorf("POST %s: %s %s", strings.TrimPrefix(url, g.base), cleanText(resp.Status), cleanText(e.Message))
 	}
 	return json.NewDecoder(resp.Body).Decode(v)
 }

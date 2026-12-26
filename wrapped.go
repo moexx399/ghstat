@@ -168,7 +168,7 @@ func (g *github) graphql(ctx context.Context, query string, vars map[string]any)
 	}
 	if len(resp.Data) == 0 || string(resp.Data) == "null" {
 		if len(resp.Errors) > 0 {
-			return nil, nil, errors.New("GraphQL: " + resp.Errors[0].Message)
+			return nil, nil, errors.New("GraphQL: " + cleanText(resp.Errors[0].Message))
 		}
 		return nil, nil, errors.New("GraphQL: empty response")
 	}
@@ -329,6 +329,7 @@ func (g *github) wrapped(ctx context.Context, from, to time.Time) (*Wrapped, err
 
 	g.wrappedSecurity(ctx, b)
 	b.finish()
+	b.w.clean()
 	return b.w, nil
 }
 
@@ -425,7 +426,7 @@ func (g *github) wrappedSummary(ctx context.Context, b *wrappedBuilder) error {
 	all := summary.Viewer.All
 	if all == nil {
 		if len(gqlErrs) > 0 {
-			return errors.New("GraphQL: " + gqlErrs[0].Message)
+			return errors.New("GraphQL: " + cleanText(gqlErrs[0].Message))
 		}
 		return errors.New("GraphQL: no contributions returned")
 	}

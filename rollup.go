@@ -89,7 +89,7 @@ func (g *github) commitHeads(ctx context.Context, repos []Repo) ([]commitHead, e
 	}
 	if resp.Data == nil {
 		if len(resp.Errors) > 0 {
-			return nil, errors.New(resp.Errors[0].Message)
+			return nil, errors.New(cleanText(resp.Errors[0].Message))
 		}
 		return nil, errors.New("GraphQL: no data")
 	}

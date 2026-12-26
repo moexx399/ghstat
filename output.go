@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"time"
@@ -122,7 +121,5 @@ func writeListJSON(w io.Writer, statuses []RepoStatus, apiBase string) error {
 		out.Counts.Unreachable += r.Counts.Unreachable
 		out.Repos = append(out.Repos, r)
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return writeJSON(w, out)
 }
